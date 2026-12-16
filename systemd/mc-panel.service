@@ -1,0 +1,18 @@
+[Unit]
+Description=MC Panel Minecraft management backend
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/mc-panel
+Restart=on-failure
+RestartSec=5
+Environment=MC_PANEL_ADDR=127.0.0.1:8787
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/mc-panel %h/Desktop/server %h/Desktop/servers
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,194 @@
+openapi: 3.1.0
+info:
+  title: MC Panel API
+  version: 0.2.0
+  description: Implemented localhost/Tailscale-only API. WebSocket upgrades at /api/v1/ws use the session cookie. Login sessions are in-memory and reset when the backend restarts.
+servers:
+  - url: http://127.0.0.1:8787/api/v1
+    description: Local development; production should be same-origin behind Tailscale Serve.
+security:
+  - SessionCookie: []
+paths:
+  /auth/login:
+    post:
+      security: []
+      summary: Create a panel session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [password], properties: {password: {type: string, minLength: 12}}}
+      responses:
+        '200':
+          description: Session established; sets HttpOnly Secure SameSite=Strict cookie.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Envelope'}
+        '401': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+  /auth/logout:
+    post:
+      summary: Revoke current session
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses: {'200': {description: Session revoked}}
+  /auth/me:
+    get:
+      summary: Check current session
+      responses: {'200': {description: Authenticated}}
+  /dashboard:
+    get:
+      summary: Current status and metrics
+      responses: {'200': {description: Server status and available Linux /proc metrics}}
+  /server/status:
+    get:
+      summary: Minecraft process and host status
+      responses: {'200': {description: Status response}}
+  /server/start:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      summary: Start configured Java server
+      responses: {'200': {description: Started}, '409': {$ref: '#/components/responses/Error'}}
+  /server/stop:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      summary: Send graceful Minecraft stop command
+      responses: {'200': {description: Stop requested}}
+  /server/restart:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      summary: Gracefully stop, then start once
+      responses: {'200': {description: Restart queued}}
+  /server/kill:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}, {name: confirm, in: query, required: true, schema: {type: boolean, const: true}}]
+      summary: Force terminate process; requires explicit confirmation
+      responses: {'200': {description: Process terminated}}
+  /server/command:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [command], properties: {command: {type: string, minLength: 1, maxLength: 4096}}}
+      summary: Send a Minecraft console command (not an OS shell)
+      responses: {'200': {description: Command sent}}
+  /config:
+    get:
+      summary: Get runtime configuration (password hash omitted)
+      responses: {'200': {description: Configuration}}
+    put:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      summary: Validate and persist runtime config; server_dir, password hash and bind are immutable through this endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Config'}
+      responses: {'200': {description: Saved configuration}}
+  /files:
+    get:
+      parameters: [{$ref: '#/components/parameters/Path'}]
+      summary: List server-root-relative directory
+      responses: {'200': {description: Directory entries}}
+    delete:
+      parameters: [{$ref: '#/components/parameters/Csrf'}, {$ref: '#/components/parameters/Path'}]
+      summary: Delete a file or directory under server root; root itself is prohibited
+      responses: {'200': {description: Deleted}}
+  /files/read:
+    get:
+      parameters: [{$ref: '#/components/parameters/Path'}]
+      summary: Read UTF-8 file content
+      responses: {'200': {description: File content}}
+  /files/write:
+    put:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [path, content], properties: {path: {type: string}, content: {type: string}}}
+      summary: Write UTF-8 content
+      responses: {'200': {description: Saved}}
+  /files/upload:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}, {$ref: '#/components/parameters/Path'}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [file], properties: {file: {type: string, format: binary}}}
+      summary: Upload a file (64 MiB request cap)
+      responses: {'200': {description: Uploaded}}
+  /files/download:
+    get:
+      parameters: [{$ref: '#/components/parameters/Path'}]
+      summary: Download a file
+      responses: {'200': {description: File stream, content: {application/octet-stream: {schema: {type: string, format: binary}}}}}
+  /files/mkdir:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [path], properties: {path: {type: string}}}
+      summary: Create directory
+      responses: {'200': {description: Created}}
+  /files/rename:
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [from, to], properties: {from: {type: string}, to: {type: string}}}
+      summary: Rename file/directory
+      responses: {'200': {description: Renamed}}
+  /backups:
+    get:
+      summary: List full-server ZIP archives
+      responses: {'200': {description: Array of backup metadata}}
+    post:
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      summary: Create streaming full-server ZIP (excludes backups directory)
+      responses: {'200': {description: Backup id}}
+    delete:
+      parameters: [{$ref: '#/components/parameters/Csrf'}, {name: id, in: query, required: true, schema: {type: string}}]
+      summary: Delete backup archive
+      responses: {'200': {description: Deleted}}
+  /backups/download:
+    get:
+      parameters: [{name: id, in: query, required: true, schema: {type: string}}]
+      summary: Download backup ZIP
+      responses: {'200': {description: ZIP stream}}
+  /ws:
+    get:
+      summary: Authenticated WebSocket; session cookie required
+      description: Server emits server.status, console.log, server.started, server.stopped, server.crashed, and stats.update. Events are {type,timestamp,data}. Read-only; console commands use REST.
+      responses: {'101': {description: WebSocket upgrade}, '401': {$ref: '#/components/responses/Error'}}
+components:
+  securitySchemes:
+    SessionCookie: {type: apiKey, in: cookie, name: mc_panel_session}
+  parameters:
+    Csrf: {name: X-CSRF-Token, in: header, required: true, schema: {type: string}, description: Random token returned by login; required on non-GET REST requests.}
+    Path: {name: path, in: query, required: false, schema: {type: string}, description: Relative path inside configured server root.}
+  schemas:
+    Config:
+      type: object
+      required: [server_dir, java, jar, jvm_args]
+      properties:
+        server_dir: {type: string, readOnly: true}
+        java: {type: string}
+        jar: {type: string}
+        jvm_args: {type: array, maxItems: 64, items: {type: string}}
+        bind: {type: string, readOnly: true}
+    Envelope: {type: object, properties: {success: {type: boolean}, data: {type: object}}}
+    Error: {type: object, required: [success, error], properties: {success: {type: boolean, const: false}, error: {type: object, required: [code, message], properties: {code: {type: string}, message: {type: string}}}}}
+  responses:
+    Error:
+      description: API error
+      content:
+        application/jso
+n:
+          schema: {$ref: '#/components/schemas/Error'}
