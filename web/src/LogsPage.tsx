@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Download, FileClock, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { api } from './services';
 
 export type ConsoleLog = {
   timestamp: string;
@@ -9,11 +10,19 @@ export type ConsoleLog = {
   server_name?: string;
 };
 
+type SessionLog = { name: string; size: number; modified: string; running: boolean };
 type Props = { logs: ConsoleLog[]; onRefresh: () => void };
 
 export default function LogsPage({ logs, onRefresh }: Props) {
   const [filter, setFilter] = useState<'all' | 'errors'>('all');
   const [search, setSearch] = useState('');
+  const [sessions, setSessions] = useState<SessionLog[]>([]);
+  const [sessionError, setSessionError] = useState('');
+  const refreshSessions = useCallback(async () => {
+    try { setSessions(await api<SessionLog[]>('/server/log-sessions')); setSessionError(''); }
+    catch (e) { setSessionError((e as Error).message); }
+  }, []);
+  useEffect(() => { void refreshSessions(); }, [refreshSessions]);
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase();
     return logs.filter((log) => (filter === 'all' || log.level === 'error') &&
@@ -47,5 +56,19 @@ export default function LogsPage({ logs, onRefresh }: Props) {
         <span className="log-message">{entry.message}</span>
       </div>)}
     </div>
+    <div className="session-logs-panel">
+      <div className="session-logs-heading"><div><small>RUN ARCHIVE</small><h3><FileClock size={17} />Session files</h3><p>One downloadable log per server start-to-stop run.</p></div><button onClick={() => void refreshSessions()}><RefreshCw size={14} />Refresh files</button></div>
+      {sessionError && <p className="session-error">{sessionError}</p>}
+      {sessions.length === 0 ? <div className="session-empty">No session files yet. Start the server to create one.</div> : <div className="session-log-list">{sessions.slice().sort((a, b) => b.modified.localeCompare(a.modified)).map((session) => <div className="session-log-row" key={session.name}>
+        <span className="session-log-icon"><FileClock size={16} /></span><span className="session-log-name"><b>{session.name}</b><small>{session.running ? 'RUNNING NOW' : new Date(session.modified).toLocaleString()} · {formatSize(session.size)}</small></span>
+        <a className="session-download" href={`/api/v1/server/log-sessions/download?name=${encodeURIComponent(session.name)}`}><Download size={14} />Download</a>
+      </div>)}</div>}
+    </div>
   </article>;
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

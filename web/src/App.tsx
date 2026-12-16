@@ -128,10 +128,10 @@ export default function App() {
     <aside className={mobile ? 'show' : ''}>
       <div className="brand"><span className="logo"><Command /></span> MC <b>PANEL</b></div>
       <button className="server server-picker" onClick={() => { setPage('Servers'); setMobile(false); }}>
-        <i className={status?.running ? 'on' : ''} />
+        {activeServer?.logo_data_url ? <img className="server-picker-logo" src={activeServer.logo_data_url} alt="" /> : <i className={status?.running ? 'on' : ''} />}
         <span><b>{title}</b><small>{status?.running ? 'Online' : 'Offline'} · Manage servers</small></span>
       </button>
-      <small className="navtitle">MAIN SERVERS</small>
+      <small className="navtitle">CONTROL ROOM</small>
       {nav.map(({ name, icon: Icon }) => <button className={`nav ${page === name ? 'active' : ''}`} onClick={() => {
         setPage(name); setMobile(false); setError('');
       }} key={name}><Icon size={17} />{name}</button>)}
@@ -152,7 +152,7 @@ export default function App() {
       <section>
         <div className="heading">
           <div><small>SERVER CONTROL PANEL</small><h1>{page}</h1>
-            <p>{page === 'Servers' ? 'Choose an existing server or create a new one.' : `Manage ${title}.`}</p>
+            <p>{pageDescription(page, title)}</p>
           </div>
           {page === 'Overview' && <div className="actions">
             <button className="primary" disabled={status?.running} onClick={() => post('start')}><Play size={14} />Start</button>
@@ -172,8 +172,9 @@ export default function App() {
             ['Minecraft CPU', status?.minecraft_cpu_percent === undefined ? '—' : `${status.minecraft_cpu_percent}%`, Activity],
             ['Minecraft RAM', bytes(status?.minecraft_ram_bytes), HardDrive],
             ['System RAM', bytes(status?.system_ram_bytes), HardDrive],
-            ['Players', status?.players ?? '—', Server],
-          ].map(([label, value, Icon]: any) => <article key={label}><small>{label}</small><h2>{value}</h2><small>Backend data</small></article>)}</div>
+            ['TPS · 1 minute', status?.tps_1m === undefined ? '—' : Number(status.tps_1m).toFixed(1), Activity],
+            ['Players', status?.players ?? 'See roster', Server],
+          ].map(([label, value, Icon]: any) => <article key={label} className={label === 'Players' ? 'clickable-card' : ''} onClick={() => { if (label === 'Players') setPage('Players'); }}><small>{label}</small><h2>{value}</h2><small>{label === 'Players' ? 'Open player roster' : 'Backend data'}</small></article>)}</div>
           <div className="columns">
             <article><h3>Runtime</h3><Info label="Uptime" value={status?.uptime_seconds === undefined ? '—' : `${Math.floor(status.uptime_seconds / 60)} min`} />
               <Info label="PID" value={status?.pid || '—'} /><Info label="Available memory" value={bytes(status?.available_ram_bytes)} /></article>
@@ -201,6 +202,20 @@ export default function App() {
       </section>
     </main>
   </div>;
+}
+
+function pageDescription(page: Page, server: string) {
+  const descriptions: Record<Page, string> = {
+    Servers: 'Pick a world, scan for server folders, or spin up a fresh one.',
+    Overview: `A quick pulse check for ${server}.`,
+    Console: 'Live output from your Minecraft server.',
+    Log: 'A full timeline plus a file for every server run.',
+    Players: 'See the regulars, their stats, and server permissions.',
+    'File Manager': 'Drop in a JAR, upload a folder, or edit server files.',
+    Backups: 'Keep a safe copy of your server world and files.',
+    Settings: 'Tune how this server starts and uses memory.',
+  };
+  return descriptions[page];
 }
 
 function Info({ label, value }: { label: string; value: unknown }) {

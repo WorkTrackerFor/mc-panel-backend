@@ -20,6 +20,8 @@ type PlayerSummary struct {
 	Deaths         int64  `json:"deaths"`
 	PlaytimeSecond int64  `json:"playtime_seconds"`
 	LastSeen       string `json:"last_seen,omitempty"`
+	IsOp           bool   `json:"is_op"`
+	IsBanned       bool   `json:"is_banned"`
 }
 
 type userCacheRecord struct {
@@ -29,6 +31,11 @@ type userCacheRecord struct {
 
 type playerStatsFile struct {
 	Stats map[string]map[string]int64 `json:"stats"`
+}
+
+type playerAccessRecord struct {
+	Name string `json:"name"`
+	UUID string `json:"uuid"`
 }
 
 var minecraftUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]{1,16}$`)
@@ -146,7 +153,45 @@ func collectPlayerStats(serverDir string) map[string]*PlayerSummary {
 			}
 		})
 	}
+	ops := readPlayerAccessList(filepath.Join(serverDir, "ops.json"))
+	banned := readPlayerAccessList(filepath.Join(serverDir, "banned-players.json"))
+	for _, player := range players {
+		player.IsOp = playerInAccessList(player, ops)
+		player.IsBanned = playerInAccessList(player, banned)
+	}
 	return players
+}
+
+func readPlayerAccessList(path string) map[string]struct{} {
+	out := make(map[string]struct{})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	var records []playerAccessRecord
+	if json.Unmarshal(data, &records) != nil {
+		return out
+	}
+	for _, record := range records {
+		if record.Name != "" {
+			out["name:"+strings.ToLower(record.Name)] = struct{}{}
+		}
+		if uuid := normalizePlayerUUID(record.UUID); uuid != "" {
+			out["uuid:"+uuid] = struct{}{}
+		}
+	}
+	return out
+}
+
+func playerInAccessList(player *PlayerSummary, entries map[string]struct{}) bool {
+	if _, ok := entries["name:"+strings.ToLower(player.Name)]; ok {
+		return true
+	}
+	if uuid := normalizePlayerUUID(player.UUID); uuid != "" {
+		_, ok := entries["uuid:"+uuid]
+		return ok
+	}
+	return false
 }
 
 func playerStat(groups map[string]map[string]int64, keys ...string) int64 {

@@ -60,6 +60,9 @@ func (a *API) storeConsoleLog(entry ConsoleLog, broadcast bool) {
 			fmt.Printf("[mc-panel] could not persist console log: %v\n", err)
 		}
 	}
+	a.sessionMu.Lock()
+	a.appendSessionLogLocked(entry)
+	a.sessionMu.Unlock()
 	a.logMu.Unlock()
 	if broadcast {
 		a.broadcast("console.log", entry)

@@ -47,9 +47,9 @@ Refresh the existing Tailscale HTTPS/MagicDNS page and sign in again. Never dele
 
 ## Features
 
-Server profiles with a server list and create option (one running server at a time), persistent full console history with error coloring and import from existing Minecraft log files, player history with kills/deaths/playtime, multi-file and whole-folder uploads, safe ZIP extraction, text editing, Java/JVM settings, and full-server ZIP backups. Logs are kept beside the panel config and survive browser reloads and backend restarts; the panel does not apply a retention cap.
+An animated server hub creates isolated server folders, auto-detects JARs under the managed servers folder, supports per-server PNG/JPEG logos, and can delete inactive managed servers after a typed confirmation. The panel includes a persistent full console history with error coloring, imported previous Minecraft logs, named per-run start-to-stop log files, a live Paper/Spigot TPS tile, and a player roster with clickable OP/deop/ban/unban/kick actions. It also supports multi-file and whole-folder uploads, safe ZIP extraction, text editing, Java/JVM settings, and full-server ZIP backups. Aggregate logs survive browser reloads and panel restarts and have no retention cap.
 
-The Players page combines names from `usercache.json` and available current/rotated server logs with the Minecraft `stats/` files. If old Minecraft logs, user-cache entries, and player stats were deleted before the panel was installed, those missing records cannot be reconstructed.
+The Players page combines names from `usercache.json` and available current/rotated server logs with the Minecraft `stats/`, `ops.json`, and `banned-players.json` files. TPS is obtained by periodically querying the `tps` console command; this requires Paper/Spigot or another server implementation that supports that command. If old Minecraft logs, user-cache entries, or player stats were deleted before the panel was installed, those missing records cannot be reconstructed. Auto-detect scans direct child folders of the configured managed `servers` directory and adds folders containing a JAR.
 
 ## Development checks
 

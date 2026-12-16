@@ -69,6 +69,14 @@ type API struct {
 	consoleLogs    []ConsoleLog
 	restartPending bool
 	loginFailures  map[string]loginFailure
+	captureWG      sync.WaitGroup
+	sessionMu      sync.Mutex
+	sessionLogPath string
+	tpsMu          sync.RWMutex
+	tpsServerID    string
+	tpsValues      [3]float64
+	tpsUpdatedAt   time.Time
+	lastTPSRequest time.Time
 }
 
 func New(path string) (*API, error) {
@@ -124,9 +132,13 @@ func (a *API) Handler() http.Handler {
 	m.HandleFunc("/api/v1/server/kill", a.auth(a.kill))
 	m.HandleFunc("/api/v1/server/command", a.auth(a.command))
 	m.HandleFunc("/api/v1/server/logs", a.auth(a.serverLogs))
+	m.HandleFunc("/api/v1/server/log-sessions", a.auth(a.sessionLogs))
+	m.HandleFunc("/api/v1/server/log-sessions/download", a.auth(a.downloadSessionLog))
 	m.HandleFunc("/api/v1/players", a.auth(a.players))
 	m.HandleFunc("/api/v1/servers", a.auth(a.servers))
 	m.HandleFunc("/api/v1/servers/select", a.auth(a.selectServer))
+	m.HandleFunc("/api/v1/servers/discover", a.auth(a.discoverServers))
+	m.HandleFunc("/api/v1/servers/logo", a.auth(a.serverLogo))
 	m.HandleFunc("/api/v1/config", a.auth(a.config))
 	m.HandleFunc("/api/v1/files", a.auth(a.files))
 	m.HandleFunc("/api/v1/files/read", a.auth(a.readFile))
@@ -237,6 +249,7 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	running := a.cmd != nil && a.cmd.Process != nil
+	serverID := a.cfg.ActiveServerID
 	args := append([]string(nil), a.cfg.JVMArgs...)
 	pid := 0
 	uptime := int64(0)
@@ -259,6 +272,14 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		data["panel_ram_bytes"] = snap.PanelRAMBytes
 		data["panel_cpu_percent"] = snap.PanelCPUPercent
 	}
+	a.tpsMu.RLock()
+	if a.tpsServerID == serverID && !a.tpsUpdatedAt.IsZero() {
+		data["tps_1m"] = a.tpsValues[0]
+		data["tps_5m"] = a.tpsValues[1]
+		data["tps_15m"] = a.tpsValues[2]
+		data["tps_updated_at"] = a.tpsUpdatedAt.UTC().Format(time.RFC3339)
+	}
+	a.tpsMu.RUnlock()
 	ok(w, data)
 }
 func (a *API) statsLoop() {
@@ -279,10 +300,18 @@ func (a *API) statsLoop() {
 			}
 		}
 		pid := 0
+		var tpsInput io.WriteCloser
 		if a.cmd != nil && a.cmd.Process != nil {
 			pid = a.cmd.Process.Pid
+			if a.stdin != nil && now.Sub(a.lastTPSRequest) >= 30*time.Second {
+				a.lastTPSRequest = now
+				tpsInput = a.stdin
+			}
 		}
 		a.mu.Unlock()
+		if tpsInput != nil {
+			_, _ = io.WriteString(tpsInput, "tps\n")
+		}
 		snap, err := stats.Collect(pid)
 		if err == nil {
 			a.broadcast("stats.update", snap)
@@ -340,12 +369,24 @@ func (a *API) launch() (int, error) {
 	a.cmd = c
 	a.stdin = in
 	a.started = time.Now()
-	go a.capture(out, "stdout")
-	go a.capture(errout, "stderr")
+	a.lastTPSRequest = a.started
+	serverID := a.cfg.ActiveServerID
+	serverName := "Minecraft Server"
+	for _, profile := range a.cfg.Servers {
+		if profile.ID == serverID {
+			serverName = profile.Name
+			break
+		}
+	}
+	a.beginConsoleSession(serverID, serverName)
+	a.captureWG.Add(2)
+	go func() { defer a.captureWG.Done(); a.capture(out, "stdout") }()
+	go func() { defer a.captureWG.Done(); a.capture(errout, "stderr") }()
 	pid := c.Process.Pid
 	a.broadcast("server.started", map[string]any{"pid": pid})
 	go func() {
 		waitErr := c.Wait()
+		a.captureWG.Wait()
 		a.mu.Lock()
 		a.cmd = nil
 		a.stdin = nil
@@ -359,6 +400,7 @@ func (a *API) launch() (int, error) {
 			a.recordConsoleLog("info", fmt.Sprintf("Server process %d stopped", pid))
 			a.broadcast("server.stopped", map[string]any{"pid": pid})
 		}
+		a.endConsoleSession()
 		if restart {
 			if _, err := a.launch(); err != nil {
 				a.recordConsoleLog("error", "restart failed: "+err.Error())
@@ -377,6 +419,7 @@ func (a *API) capture(r io.Reader, stream string) {
 		if stream == "stderr" {
 			level = "error"
 		}
+		a.updateTPSFromLine(line)
 		a.recordConsoleLog(level, line)
 	}
 	if err := scanner.Err(); err != nil {

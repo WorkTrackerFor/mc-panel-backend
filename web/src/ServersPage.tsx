@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Check, FolderOpen, Plus, Server, Settings2 } from 'lucide-react';
+import { Check, FolderOpen, ImageUp, Plus, Radar, Server, Settings2, Trash2 } from 'lucide-react';
 import { api, req } from './services';
 
 export type ServerSummary = {
@@ -9,6 +9,8 @@ export type ServerSummary = {
   active: boolean;
   running: boolean;
   ready: boolean;
+  logo_data_url?: string;
+  deletable: boolean;
 };
 
 type Props = { servers: ServerSummary[]; refresh: () => void; onSelect: (id: string) => void };
@@ -16,6 +18,7 @@ type Props = { servers: ServerSummary[]; refresh: () => void; onSelect: (id: str
 export default function ServersPage({ servers, refresh, onSelect }: Props) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -31,33 +34,77 @@ export default function ServersPage({ servers, refresh, onSelect }: Props) {
     finally { setBusy(false); }
   }
 
+  async function discoverServers() {
+    setDiscovering(true); setError(''); setMessage('');
+    try {
+      const result = await api<{ added: number }>('/servers/discover', req('POST'));
+      setMessage(result.added ? `Found and added ${result.added} server folder(s).` : 'No new server folders with a .jar file were found.');
+      refresh();
+    } catch (e) { setError((e as Error).message); }
+    finally { setDiscovering(false); }
+  }
+
+  async function uploadLogo(server: ServerSummary, file?: File) {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 200 * 1024) {
+      setError('Choose a PNG or JPEG logo under 200 KB.'); return;
+    }
+    setError('');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read image'));
+        reader.onerror = () => reject(new Error('Could not read image'));
+        reader.readAsDataURL(file);
+      });
+      await api('/servers/logo', req('POST', { id: server.id, data_url: dataUrl }));
+      setMessage(`Logo updated for ${server.name}.`); refresh();
+    } catch (e) { setError((e as Error).message); }
+  }
+
+  async function deleteServer(server: ServerSummary) {
+    if (server.active) { setError('Switch to another server before deleting this one.'); return; }
+    if (!confirm(`Permanently delete ${server.name} and every file in its folder? This cannot be undone.`)) return;
+    const typed = prompt(`Type “${server.name}” to confirm deleting this server and its files.`);
+    if (typed !== server.name) { if (typed !== null) setError('The server name did not match; nothing was deleted.'); return; }
+    setError(''); setMessage('');
+    try {
+      await api('/servers', req('DELETE', { id: server.id, confirm_name: typed }));
+      setMessage(`${server.name} and its server folder were deleted.`); refresh();
+    } catch (e) { setError((e as Error).message); }
+  }
+
   return <div className="servers-page">
     <article className="server-list-panel">
-      <div className="section-title"><div><small>YOUR SERVERS</small><h2>Existing servers</h2></div><span className="server-count">{servers.length} {servers.length === 1 ? 'server' : 'servers'}</span></div>
+      <div className="section-title"><div><small>YOUR SERVERS</small><h2>Your worlds</h2></div><div className="server-list-actions"><span className="server-count">{servers.length} {servers.length === 1 ? 'server' : 'servers'}</span><button className="discover-button" onClick={() => void discoverServers()} disabled={discovering}><Radar size={15} className={discovering ? 'spin' : ''} />{discovering ? 'Scanning…' : 'Auto-detect'}</button></div></div>
       {servers.length === 0 && <div className="empty"><Server size={24} />No servers have been configured yet.</div>}
       <div className="server-grid">{servers.map((server) => <article className={`server-card ${server.active ? 'selected' : ''}`} key={server.id}>
-        <div className="server-card-top"><span className="server-card-icon"><Server size={19} /></span>
+        <div className="server-card-top"><span className="server-card-icon">{server.logo_data_url ? <img className="server-logo-image" src={server.logo_data_url} alt={`${server.name} logo`} /> : <Server size={19} />}</span>
           {server.active && <span className="active-badge"><Check size={12} /> ACTIVE</span>}
         </div>
         <h3>{server.name}</h3>
         <p className="server-dir"><FolderOpen size={13} /> {server.directory}</p>
         <div className="server-meta"><span className={server.running ? 'online-dot' : 'offline-dot'} />{server.running ? 'Running' : 'Stopped'}<span className="meta-separator">·</span>{server.ready ? 'JAR ready' : 'Upload server JAR'}</div>
-        <button className={server.active ? '' : 'primary'} onClick={() => onSelect(server.id)} disabled={server.running && !server.active}>
-          {server.active ? 'Open control panel' : 'Switch to server'}
-        </button>
+        <div className="server-card-actions">
+          <button className={server.active ? 'open-server-button' : 'primary'} onClick={() => onSelect(server.id)} disabled={server.running && !server.active}>
+            {server.active ? 'Open control panel' : 'Switch to server'}
+          </button>
+          <label className="server-logo-control" title="Choose a PNG or JPEG logo"><ImageUp size={14} /><span>Logo</span><input hidden type="file" accept="image/png,image/jpeg" onChange={(event) => { void uploadLogo(server, event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} /></label>
+          <button className="delete-server-button" title={server.active ? 'Switch to another server first' : !server.deletable ? 'Only folders inside the managed servers directory can be deleted' : 'Delete this server and its files'} disabled={server.active || server.running || !server.deletable} onClick={() => void deleteServer(server)}><Trash2 size={14} />Delete</button>
+        </div>
       </article>)}</div>
-      <div className="server-note"><Settings2 size={15} /><span>One Minecraft process is managed at a time. Stop the active server before switching to another.</span></div>
+      {message && <p className="success-note">{message}</p>}
+      {error && <div className="errorbar">{error}</div>}
+      <div className="server-note"><Settings2 size={15} /><span>Auto-detect scans the panel’s servers folder for directories containing a server JAR. Deleting a server permanently deletes its folder; the active server must be switched first.</span></div>
     </article>
 
     <article className="create-server-panel">
       <div className="create-icon"><Plus size={20} /></div>
-      <div><small>ADD A SERVER</small><h2>Create new server</h2><p>Creates a dedicated server folder and adds it to this list. Upload the server’s JAR and other files after selecting it.</p></div>
+      <div><small>NEW WORLD</small><h2>Start a fresh server</h2><p>We’ll make a clean folder for it. Select it, then upload your server JAR and files to get started.</p></div>
       <form onSubmit={createServer} className="create-server-form">
-        <label className="field">Server name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Survival" maxLength={64} /></label>
-        <button className="primary" disabled={busy || !name.trim()}><Plus size={15} />{busy ? 'Creating…' : 'Create server'}</button>
+        <label className="field">Give this world a name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Cloudhaven SMP" maxLength={64} /></label>
+        <button className="primary create-world-button" disabled={busy || !name.trim()}><Plus size={15} />{busy ? 'Building folder…' : 'Create world folder'}</button>
       </form>
-      {message && <p className="success-note">{message}</p>}
-      {error && <div className="errorbar">{error}</div>}
     </article>
   </div>;
 }

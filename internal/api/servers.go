@@ -11,21 +11,24 @@ import (
 )
 
 type ServerProfile struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	ServerDir string   `json:"server_dir"`
-	Java      string   `json:"java"`
-	Jar       string   `json:"jar"`
-	JVMArgs   []string `json:"jvm_args"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	ServerDir   string   `json:"server_dir"`
+	Java        string   `json:"java"`
+	Jar         string   `json:"jar"`
+	JVMArgs     []string `json:"jvm_args"`
+	LogoDataURL string   `json:"logo_data_url,omitempty"`
 }
 
 type serverSummary struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Directory string `json:"directory"`
-	Active    bool   `json:"active"`
-	Running   bool   `json:"running"`
-	Ready     bool   `json:"ready"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Directory   string `json:"directory"`
+	Active      bool   `json:"active"`
+	Running     bool   `json:"running"`
+	Ready       bool   `json:"ready"`
+	LogoDataURL string `json:"logo_data_url,omitempty"`
+	Deletable   bool   `json:"deletable"`
 }
 
 func (a *API) ensureServerRegistry() error {
@@ -148,15 +151,18 @@ func (a *API) servers(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		profiles := cloneServerProfiles(a.cfg.Servers)
 		activeID := a.cfg.ActiveServerID
+		serversRoot := a.cfg.ServersRoot
 		running := a.cmd != nil && a.cmd.Process != nil
 		a.mu.Unlock()
 		out := make([]serverSummary, 0, len(profiles))
 		for _, profile := range profiles {
-			out = append(out, summarizeServer(profile, profile.ID == activeID, running && profile.ID == activeID))
+			out = append(out, summarizeServer(profile, profile.ID == activeID, running && profile.ID == activeID, serversRoot))
 		}
 		ok(w, out)
 	case http.MethodPost:
 		a.createServer(w, r)
+	case http.MethodDelete:
+		a.deleteServer(w, r)
 	default:
 		fail(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed")
 	}
@@ -229,7 +235,7 @@ func (a *API) createServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.cfg = next
-	ok(w, summarizeServer(profile, false, false))
+	ok(w, summarizeServer(profile, false, false, a.cfg.ServersRoot))
 }
 
 func (a *API) selectServer(w http.ResponseWriter, r *http.Request) {
@@ -261,9 +267,10 @@ func (a *API) selectServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if running {
 		profile := *selected
+		serversRoot := a.cfg.ServersRoot
 		profile.JVMArgs = append([]string(nil), selected.JVMArgs...)
 		a.mu.Unlock()
-		ok(w, summarizeServer(profile, true, true))
+		ok(w, summarizeServer(profile, true, true, serversRoot))
 		return
 	}
 	next := a.cfg
@@ -279,26 +286,40 @@ func (a *API) selectServer(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cfg = next
 	profile := *selected
+	serversRoot := a.cfg.ServersRoot
 	profile.JVMArgs = append([]string(nil), selected.JVMArgs...)
 	a.mu.Unlock()
+	a.resetTPS(profile.ID)
 	a.recordConsoleLog("info", "Selected server: "+profile.Name)
 	a.broadcast("server.selected", map[string]string{"id": profile.ID, "name": profile.Name})
-	ok(w, summarizeServer(profile, true, false))
+	ok(w, summarizeServer(profile, true, false, serversRoot))
 }
 
-func summarizeServer(profile ServerProfile, active, running bool) serverSummary {
+func summarizeServer(profile ServerProfile, active, running bool, serversRoot string) serverSummary {
 	ready := false
 	if info, err := os.Stat(filepath.Join(profile.ServerDir, profile.Jar)); err == nil && info.Mode().IsRegular() {
 		ready = true
 	}
 	return serverSummary{
-		ID:        profile.ID,
-		Name:      profile.Name,
-		Directory: filepath.Base(profile.ServerDir),
-		Active:    active,
-		Running:   running,
-		Ready:     ready,
+		ID:          profile.ID,
+		Name:        profile.Name,
+		Directory:   filepath.Base(profile.ServerDir),
+		Active:      active,
+		Running:     running,
+		Ready:       ready,
+		LogoDataURL: profile.LogoDataURL,
+		Deletable:   isManagedServerDir(serversRoot, profile.ServerDir),
 	}
+}
+
+func isManagedServerDir(serversRoot, serverDir string) bool {
+	root, rootErr := filepath.Abs(serversRoot)
+	dir, dirErr := filepath.Abs(serverDir)
+	if rootErr != nil || dirErr != nil || filepath.Dir(dir) != root {
+		return false
+	}
+	info, err := os.Lstat(dir)
+	return os.IsNotExist(err) || err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
 }
 
 func serverSlug(name string) string {

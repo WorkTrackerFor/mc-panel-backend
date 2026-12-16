@@ -4,8 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"github.com/gorilla/websocket"
+	"image"
+	"image/color"
+	"image/png"
 	"mc-panel-backend/internal/auth"
 	"mime/multipart"
 	"net/http"
@@ -499,6 +503,13 @@ func TestPlayerStatsIncludeCachedAndPreviouslyJoinedPlayers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "usercache.json"), []byte(`[{"name":"Alex","uuid":"`+uuid+`"}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	accessJSON := `[{"uuid":"` + uuid + `","name":"Alex","level":4}]`
+	if err := os.WriteFile(filepath.Join(root, "ops.json"), []byte(accessJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "banned-players.json"), []byte(accessJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
 	statsJSON := `{"stats":{"minecraft:custom":{"minecraft:play_time":72000,"minecraft:mob_kills":8,"minecraft:player_kills":2,"minecraft:deaths":3}}}`
 	if err := os.WriteFile(filepath.Join(root, "stats", "00000000000000000000000000000001.json"), []byte(statsJSON), 0600); err != nil {
 		t.Fatal(err)
@@ -518,8 +529,137 @@ func TestPlayerStatsIncludeCachedAndPreviouslyJoinedPlayers(t *testing.T) {
 	if alex.LastSeen == "" {
 		t.Fatal("expected Alex's last-seen time to be populated")
 	}
+	if !alex.IsOp || !alex.IsBanned {
+		t.Fatalf("expected operator and ban flags to be read: %+v", alex)
+	}
 	if players["newplayer"] == nil {
 		t.Fatal("expected a player found only in join logs to be included")
+	}
+}
+
+func TestDiscoverServersAddsFoldersThatContainAJar(t *testing.T) {
+	root := t.TempDir()
+	serversRoot := filepath.Join(root, "servers")
+	serverDir := filepath.Join(serversRoot, "paper-smp")
+	if err := os.MkdirAll(serverDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(serverDir, "paper-1.21.jar"), []byte("jar"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(serversRoot, "empty-folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	main := ServerProfile{ID: "main", Name: "Main Server", ServerDir: filepath.Join(root, "main"), Java: "java", Jar: "server.jar", JVMArgs: []string{"-Xmx1G", "-jar", "server.jar"}}
+	a := &API{cfg: Config{ServerDir: main.ServerDir, Java: "java", Jar: main.Jar, JVMArgs: main.JVMArgs, Servers: []ServerProfile{main}, ActiveServerID: main.ID, ServersRoot: serversRoot}, configPath: filepath.Join(root, "config.json")}
+	rec := httptest.NewRecorder()
+	a.discoverServers(rec, httptest.NewRequest(http.MethodPost, "/servers/discover", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("discovery status %d: %s", rec.Code, rec.Body.String())
+	}
+	var result struct {
+		Data struct {
+			Added int `json:"added"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Data.Added != 1 || len(a.cfg.Servers) != 2 || a.cfg.Servers[1].Jar != "paper-1.21.jar" {
+		t.Fatalf("unexpected discovery result: %+v; profiles=%+v", result, a.cfg.Servers)
+	}
+	rec = httptest.NewRecorder()
+	a.discoverServers(rec, httptest.NewRequest(http.MethodPost, "/servers/discover", nil))
+	if rec.Code != http.StatusOK || len(a.cfg.Servers) != 2 {
+		t.Fatalf("repeat discovery added a duplicate: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDeleteServerRequiresExactNameAndDeletesManagedFolder(t *testing.T) {
+	root := t.TempDir()
+	serversRoot := filepath.Join(root, "servers")
+	serverDir := filepath.Join(serversRoot, "old-world")
+	if err := os.MkdirAll(serverDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	worldFile := filepath.Join(serverDir, "world.dat")
+	if err := os.WriteFile(worldFile, []byte("world"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	main := ServerProfile{ID: "main", Name: "Main Server", ServerDir: filepath.Join(root, "main"), Java: "java", Jar: "server.jar", JVMArgs: []string{"-jar", "server.jar"}}
+	other := ServerProfile{ID: "old-world", Name: "Old World", ServerDir: serverDir, Java: "java", Jar: "server.jar", JVMArgs: []string{"-jar", "server.jar"}}
+	a := &API{cfg: Config{ServerDir: main.ServerDir, Java: "java", Jar: main.Jar, JVMArgs: main.JVMArgs, Servers: []ServerProfile{main, other}, ActiveServerID: "main", ServersRoot: serversRoot}, configPath: filepath.Join(root, "config.json")}
+	wrong, _ := json.Marshal(map[string]string{"id": "old-world", "confirm_name": "wrong"})
+	rec := httptest.NewRecorder()
+	a.deleteServer(rec, httptest.NewRequest(http.MethodDelete, "/servers", bytes.NewReader(wrong)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("wrong confirmation should fail, got %d", rec.Code)
+	}
+	correct, _ := json.Marshal(map[string]string{"id": "old-world", "confirm_name": "Old World"})
+	rec = httptest.NewRecorder()
+	a.deleteServer(rec, httptest.NewRequest(http.MethodDelete, "/servers", bytes.NewReader(correct)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete status %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(serverDir); !os.IsNotExist(err) {
+		t.Fatalf("server data folder still exists: %v", err)
+	}
+	if len(a.cfg.Servers) != 1 || a.cfg.Servers[0].ID != "main" {
+		t.Fatalf("server registry not updated: %+v", a.cfg.Servers)
+	}
+}
+
+func TestServerLogoAcceptsSmallPNGAndPersists(t *testing.T) {
+	root := t.TempDir()
+	var imageBuffer bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.NRGBA{R: 90, G: 120, B: 220, A: 255})
+	if err := png.Encode(&imageBuffer, img); err != nil {
+		t.Fatal(err)
+	}
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(imageBuffer.Bytes())
+	profile := ServerProfile{ID: "main", Name: "Main Server", ServerDir: root, Java: "java", Jar: "server.jar"}
+	a := &API{cfg: Config{ServerDir: root, Servers: []ServerProfile{profile}, ActiveServerID: "main"}, configPath: filepath.Join(root, "config.json")}
+	body, _ := json.Marshal(map[string]string{"id": "main", "data_url": dataURL})
+	rec := httptest.NewRecorder()
+	a.serverLogo(rec, httptest.NewRequest(http.MethodPost, "/servers/logo", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("logo status %d: %s", rec.Code, rec.Body.String())
+	}
+	if a.cfg.Servers[0].LogoDataURL != dataURL {
+		t.Fatal("logo was not saved in the server profile")
+	}
+}
+
+func TestSessionLogsAreRenamedWithStartAndStopTimes(t *testing.T) {
+	root := t.TempDir()
+	a := &API{configPath: filepath.Join(root, "config.json")}
+	a.beginConsoleSession("main", "Main SMP")
+	a.storeConsoleLog(ConsoleLog{Timestamp: time.Now().UTC().Format(time.RFC3339), Level: "info", Message: "server booted", ServerID: "main", ServerName: "Main SMP"}, false)
+	a.endConsoleSession()
+	entries, err := os.ReadDir(filepath.Join(root, "logs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || !strings.Contains(entries[0].Name(), "_to_") || strings.HasSuffix(entries[0].Name(), "to-running.log") {
+		t.Fatalf("expected a finalized start-to-stop filename, got %+v", entries)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "logs", entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "server booted") {
+		t.Fatalf("session log missed console output: %s", content)
+	}
+}
+
+func TestTPSParserReadsPaperConsoleResponse(t *testing.T) {
+	a := &API{cfg: Config{ActiveServerID: "main"}}
+	a.updateTPSFromLine("[12:00:00] [Server thread/INFO]: TPS from last 1m, 5m, 15m: 19.8, 19.5, 18.2")
+	a.tpsMu.RLock()
+	defer a.tpsMu.RUnlock()
+	if a.tpsValues != [3]float64{19.8, 19.5, 18.2} || a.tpsServerID != "main" {
+		t.Fatalf("TPS values not parsed: %v", a.tpsValues)
 	}
 }
 
