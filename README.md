@@ -53,6 +53,10 @@ An animated server hub creates isolated server folders, auto-detects JARs under 
 
 The Players page combines names from `usercache.json` and available current/rotated server logs with the Minecraft `stats/`, `ops.json`, and `banned-players.json` files. TPS is obtained by periodically querying the `tps` console command; this requires Paper/Spigot or another server implementation that supports that command. If old Minecraft logs, user-cache entries, or player stats were deleted before the panel was installed, those missing records cannot be reconstructed. Auto-detect scans direct child folders of the configured managed `servers` directory and adds folders containing a JAR.
 
+## Maintainer handoff
+
+For the next AI/developer, see [ANTIGRAVITY_HANDOFF.md](ANTIGRAVITY_HANDOFF.md) for architecture, build/release steps, known mistakes, limitations, and safety notes.
+
 ## Development checks
 
 ```sh
