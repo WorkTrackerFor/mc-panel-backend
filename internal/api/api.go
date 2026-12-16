@@ -90,7 +90,11 @@ func New(path string) (*API, error) {
 		return nil, e
 	}
 	if a.cfg.ServerDir == "" {
-		a.cfg.ServerDir = "/home/h/Desktop/server"
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("find user home directory: %w", err)
+		}
+		a.cfg.ServerDir = filepath.Join(home, "Desktop", "server")
 	}
 	if a.cfg.Java == "" {
 		a.cfg.Java = "java"
@@ -99,7 +103,7 @@ func New(path string) (*API, error) {
 		a.cfg.Jar = "server.jar"
 	}
 	if len(a.cfg.JVMArgs) == 0 {
-		a.cfg.JVMArgs = []string{"-Xms6656M", "-Xmx6656M", "-jar", a.cfg.Jar}
+		a.cfg.JVMArgs = []string{"-Xms1G", "-Xmx2G", "-jar", a.cfg.Jar}
 	}
 	if err := a.ensureServerRegistry(); err != nil {
 		return nil, err

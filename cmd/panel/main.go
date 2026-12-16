@@ -79,7 +79,11 @@ func writePassword(path string) error {
 		return e
 	}
 	if c.ServerDir == "" {
-		c.ServerDir = "/home/h/Desktop/server"
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("find user home directory: %w", err)
+		}
+		c.ServerDir = filepath.Join(home, "Desktop", "server")
 	}
 	if c.Java == "" {
 		c.Java = "java"
@@ -88,7 +92,7 @@ func writePassword(path string) error {
 		c.Jar = "server.jar"
 	}
 	if len(c.JVMArgs) == 0 {
-		c.JVMArgs = []string{"-Xms6656M", "-Xmx6656M", "-jar", c.Jar}
+		c.JVMArgs = []string{"-Xms1G", "-Xmx2G", "-jar", c.Jar}
 	}
 	if c.Bind == "" {
 		c.Bind = "127.0.0.1:8787"
