@@ -117,7 +117,7 @@ func (a *API) serverLogs(w http.ResponseWriter, r *http.Request) {
 	if limit > 0 && limit < end-start {
 		end = start + limit
 	}
-	out := append([]ConsoleLog(nil), a.consoleLogs[start:end]...)
+	out := append([]ConsoleLog{}, a.consoleLogs[start:end]...)
 	a.logMu.Unlock()
 	ok(w, out)
 }

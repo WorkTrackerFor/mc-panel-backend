@@ -411,6 +411,21 @@ func TestConsoleLogHistorySurvivesReload(t *testing.T) {
 	}
 }
 
+func TestServerLogsReturnsAnEmptyArrayWhenThereIsNoHistory(t *testing.T) {
+	loaded := &API{}
+	rec := httptest.NewRecorder()
+	loaded.serverLogs(rec, httptest.NewRequest(http.MethodGet, "/logs", nil))
+	var response struct {
+		Data []ConsoleLog `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Data == nil {
+		t.Fatalf("expected an empty JSON array, got %s", rec.Body.String())
+	}
+}
+
 func TestConsoleLogHistoryHasNoFiveThousandEntryLimit(t *testing.T) {
 	root := t.TempDir()
 	logPath := filepath.Join(root, "console.jsonl")
