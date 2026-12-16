@@ -28,6 +28,7 @@ export default function App() {
   const [mobile, setMobile] = useState(false);
   const consoleRef = useRef<HTMLDivElement>(null);
   const followConsole = useRef(true);
+  const logKeys = useRef<Set<string>>(new Set());
 
   const refresh = useCallback(() => {
     api<any>('/server/status').then(setStatus).catch((e) => setError(e.message));
@@ -38,7 +39,11 @@ export default function App() {
   const refreshLogs = useCallback(async () => {
     try {
       const stored = await api<ConsoleLog[]>('/server/logs');
-      setLogs((current) => mergeLogs(stored, current));
+      setLogs((current) => {
+        const merged = mergeLogs(stored, current);
+        logKeys.current = new Set(merged.map(logKey));
+        return merged;
+      });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -53,9 +58,13 @@ export default function App() {
     const socket = websocket((event: Event) => {
       if (event.type === 'console.log' && event.data) {
         const entry = event.data as ConsoleLog;
-        setLogs((current) => mergeLogs(current, [{
-          ...entry, timestamp: entry.timestamp || event.timestamp || new Date().toISOString(),
-        }]));
+        const normalized = { ...entry, timestamp: entry.timestamp || event.timestamp || new Date().toISOString() };
+        setLogs((current) => {
+          const key = logKey(normalized);
+          if (logKeys.current.has(key)) return current;
+          logKeys.current.add(key);
+          return [...current, normalized];
+        });
       } else {
         setEvents((current) => [...current, event].slice(-500));
       }
@@ -197,9 +206,12 @@ export default function App() {
 function Info({ label, value }: { label: string; value: unknown }) {
   return <div className="info"><span>{label}</span><b>{String(value)}</b></div>;
 }
+function logKey(log: ConsoleLog) {
+  return `${log.timestamp}|${log.server_id || ''}|${log.message}`;
+}
 function mergeLogs(...groups: ConsoleLog[][]): ConsoleLog[] {
   const byKey = new Map<string, ConsoleLog>();
-  for (const group of groups) for (const log of group) byKey.set(`${log.timestamp}|${log.server_id || ''}|${log.message}`, log);
+  for (const group of groups) for (const log of group) byKey.set(logKey(log), log);
   return [...byKey.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 }
 function bytes(value?: number) {

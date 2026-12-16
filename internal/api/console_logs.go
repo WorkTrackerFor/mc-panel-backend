@@ -29,7 +29,7 @@ func (a *API) loadConsoleHistory() {
 	}
 	defer f.Close()
 	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 4096), 2<<20)
+	scanner.Buffer(make([]byte, 64*1024), 16<<20)
 	for scanner.Scan() {
 		var entry ConsoleLog
 		if json.Unmarshal(scanner.Bytes(), &entry) != nil || entry.Message == "" {
