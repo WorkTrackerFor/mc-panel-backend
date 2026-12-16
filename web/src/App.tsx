@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity, Archive, Command, FileText, Folder, HardDrive, LayoutDashboard, LogOut,
-  Menu, Play, RefreshCw, RotateCcw, Send, Server, Settings, Shield, Square, Terminal, Users,
+  Activity, Archive, Command, Cpu, FileText, Folder, HardDrive, LayoutDashboard, LogOut,
+  Menu, Play, RefreshCw, RotateCcw, Send, Server, Settings, Shield, Square, Terminal, Users, Wifi,
 } from 'lucide-react';
 import { api, req, websocket } from './services';
 import FileManager from './FileManager';
@@ -10,6 +10,7 @@ import SettingsPage from './SettingsPage';
 import ServersPage, { type ServerSummary } from './ServersPage';
 import LogsPage, { type ConsoleLog } from './LogsPage';
 import PlayersPage from './PlayersPage';
+import MinecraftListingStudio from './MinecraftListingStudio';
 
 type Page = 'Servers' | 'Overview' | 'Console' | 'Log' | 'Players' | 'File Manager' | 'Backups' | 'Settings';
 type Event = { type?: string; timestamp?: string; data?: any };
@@ -99,19 +100,19 @@ export default function App() {
     } catch (e) { setError((e as Error).message); }
   };
 
-  if (auth === null) return <div className="center">Connecting…</div>;
+  if (auth === null) return <div className="center"><div className="boot-chip">Connecting to MC Panel…</div></div>;
   if (!auth) return <div className="center"><form className="login" onSubmit={async (e) => {
     e.preventDefault();
     try { await api('/auth/login', req('POST', { password })); setAuth(true); setError(''); }
     catch (e) { setError((e as Error).message); }
   }}>
-    <div className="brand"><Command /> MC <b>PANEL</b></div>
-    <small>PRIVATE SERVER CONTROL</small><h1>Welcome back</h1>
-    <p>Sign in to manage your Minecraft servers.</p>
+    <div className="brand"><span className="logo"><Command size={17} /></span> MC <b>PANEL</b></div>
+    <small className="login-kicker">PRIVATE SERVER CONTROL</small><h1>Unlock command deck</h1>
+    <p>Sign in to manage your Minecraft worlds, live console, MOTD, and server icon.</p>
     <input type="password" placeholder="Panel password" value={password} onChange={(e) => setPassword(e.target.value)} />
     <button className="primary">Sign in →</button>
     {error && <p className="error">{error}</p>}
-    <footer><Shield size={14} /> Private access · Tailscale</footer>
+    <footer><Shield size={14} /> Loopback + Tailscale Serve only</footer>
   </form></div>;
 
   const nav = [
@@ -126,18 +127,18 @@ export default function App() {
 
   return <div className="layout">
     <aside className={mobile ? 'show' : ''}>
-      <div className="brand"><span className="logo"><Command /></span> MC <b>PANEL</b></div>
+      <div className="brand"><span className="logo"><Command size={17} /></span> MC <b>PANEL</b></div>
       <button className="server server-picker" onClick={() => { setPage('Servers'); setMobile(false); }}>
         {activeServer?.logo_data_url ? <img className="server-picker-logo" src={activeServer.logo_data_url} alt="" /> : <i className={status?.running ? 'on' : ''} />}
-        <span><b>{title}</b><small>{status?.running ? 'Online' : 'Offline'} · Manage servers</small></span>
+        <span><b>{title}</b><small>{status?.running ? 'Online' : 'Offline'} · Switch world</small></span>
       </button>
-      <small className="navtitle">CONTROL ROOM</small>
+      <small className="navtitle">CONTROL DECK</small>
       {nav.map(({ name, icon: Icon }) => <button className={`nav ${page === name ? 'active' : ''}`} onClick={() => {
         setPage(name); setMobile(false); setError('');
-      }} key={name}><Icon size={17} />{name}</button>)}
+      }} key={name}><Icon size={16} />{name}</button>)}
       <div className="bottom">
         <button className="nav" onClick={async () => { await api('/auth/logout', req('POST')).catch(() => {}); setAuth(false); }}>
-          <LogOut size={17} />Logout
+          <LogOut size={16} />Logout
         </button>
         <small><Shield size={13} /> Tailscale private network</small>
       </div>
@@ -146,12 +147,12 @@ export default function App() {
     <main>
       <header>
         <button className="hamb" onClick={() => setMobile(true)}><Menu size={17} /></button>
-        <span>{title}　/　<b>{page}</b></span>
-        <span>{live ? '● Realtime connected' : '◌ Connecting'}</span>
+        <span className="crumb-top">{title} <b>/ {page}</b></span>
+        <span className={`ws-pill ${live ? 'live' : ''}`}><i /> {live ? 'Realtime live' : 'Connecting'}</span>
       </header>
       <section>
         <div className="heading">
-          <div><small>SERVER CONTROL PANEL</small><h1>{page}</h1>
+          <div><small>COMMAND DECK</small><h1>{page}</h1>
             <p>{pageDescription(page, title)}</p>
           </div>
           {page === 'Overview' && <div className="actions">
@@ -165,23 +166,58 @@ export default function App() {
         {error && <div className="errorbar">{error}<button onClick={() => setError('')}>×</button></div>}
         {page === 'Servers' && <ServersPage servers={servers} refresh={refreshServers} onSelect={selectServer} />}
         {page === 'Overview' && <>
-          <article className="status"><Server /><b>Server is {status?.running ? 'online' : 'offline'}</b>
-            <span className={status?.running ? 'green' : ''}>{status?.running ? 'RUNNING' : 'STOPPED'}</span></article>
-          {status?.memory_warning && <article className="warn"><HardDrive />{status.memory_warning}</article>}
-          <div className="cards">{[
-            ['Minecraft CPU', status?.minecraft_cpu_percent === undefined ? '—' : `${status.minecraft_cpu_percent}%`, Activity],
-            ['Minecraft RAM', bytes(status?.minecraft_ram_bytes), HardDrive],
-            ['System RAM', bytes(status?.system_ram_bytes), HardDrive],
-            ['TPS · 1 minute', status?.tps_1m === undefined ? '—' : Number(status.tps_1m).toFixed(1), Activity],
-            ['Players', status?.players ?? 'See roster', Server],
-          ].map(([label, value, Icon]: any) => <article key={label} className={label === 'Players' ? 'clickable-card' : ''} onClick={() => { if (label === 'Players') setPage('Players'); }}><small>{label}</small><h2>{value}</h2><small>{label === 'Players' ? 'Open player roster' : 'Backend data'}</small></article>)}</div>
+          <article className={`status ${status?.running ? 'status-on' : 'status-off'}`}>
+            <span className="status-icon"><Server size={18} /></span>
+            <div>
+              <b>Server is {status?.running ? 'online' : 'offline'}</b>
+              <small>
+                {status?.running
+                  ? status?.ping_ok === true
+                    ? `Minecraft SLP responding (${status.ping_latency_ms ?? 0} ms)`
+                    : status?.ping_ok === false
+                      ? 'Process running · Minecraft status ping did not reply'
+                      : `Process PID ${status?.pid || '—'}`
+                  : 'Press Start to boot the Java server'}
+              </small>
+            </div>
+            <span className={`status-badge ${status?.running ? 'green' : ''}`}>{status?.running ? 'ONLINE' : 'STOPPED'}</span>
+          </article>
+          {status?.memory_warning && <article className="warn"><HardDrive size={17} />{status.memory_warning}</article>}
+          <div className="cards">
+            <article className="kpi kpi-emerald">
+              <div className="kpi-top"><small>MINECRAFT CPU</small><span className="kpi-icon"><Cpu size={15} /></span></div>
+              <h2>{status?.minecraft_cpu_percent === undefined ? '—' : `${status.minecraft_cpu_percent}%`}</h2>
+              <small>Process load</small>
+            </article>
+            <article className="kpi kpi-cyan">
+              <div className="kpi-top"><small>MINECRAFT RAM</small><span className="kpi-icon"><HardDrive size={15} /></span></div>
+              <h2>{bytes(status?.minecraft_ram_bytes)}</h2>
+              <small>Java RSS usage</small>
+            </article>
+            <article className="kpi kpi-amber">
+              <div className="kpi-top"><small>SYSTEM RAM</small><span className="kpi-icon"><HardDrive size={15} /></span></div>
+              <h2>{bytes(status?.system_ram_bytes)}</h2>
+              <small>Host memory</small>
+            </article>
+            <article className="kpi kpi-coral">
+              <div className="kpi-top"><small>TPS · 1 MINUTE</small><span className="kpi-icon"><Activity size={15} /></span></div>
+              <h2>{status?.tps_1m === undefined ? '—' : Number(status.tps_1m).toFixed(1)}</h2>
+              <small>Target 20.0</small>
+            </article>
+            <article className="kpi kpi-sky clickable-card" onClick={() => setPage('Players')}>
+              <div className="kpi-top"><small>PLAYERS</small><span className="kpi-icon"><Wifi size={15} /></span></div>
+              <h2>{status?.players ?? 'Roster'}</h2>
+              <small>Open player roster →</small>
+            </article>
+          </div>
+          <MinecraftListingStudio serverRunning={!!status?.running} onUpdated={() => { refreshServers(); refresh(); }} />
           <div className="columns">
             <article><h3>Runtime</h3><Info label="Uptime" value={status?.uptime_seconds === undefined ? '—' : `${Math.floor(status.uptime_seconds / 60)} min`} />
               <Info label="PID" value={status?.pid || '—'} /><Info label="Available memory" value={bytes(status?.available_ram_bytes)} /></article>
-            <article><h3>Recent events</h3>{events.slice(-5).reverse().map((event, i) => <Info key={i} label={event.type || 'Event'} value={event.data?.message || event.timestamp || 'Received'} />)}</article>
+            <article><h3>Recent events</h3>{events.length === 0 ? <Info label="Activity" value="Listening for live events" /> : events.slice(-5).reverse().map((event, i) => <Info key={i} label={event.type || 'Event'} value={event.data?.message || event.timestamp || 'Received'} />)}</article>
           </div>
         </>}
-        {page === 'Console' && <article><h3><Terminal /> Live console</h3>
+        {page === 'Console' && <article className="console-panel"><h3><Terminal size={16} /> Live console</h3>
           <div className="terminal" ref={consoleRef} onScroll={(event) => {
             const element = event.currentTarget;
             followConsole.current = element.scrollHeight - element.scrollTop - element.clientHeight < 32;
@@ -191,7 +227,7 @@ export default function App() {
             e.preventDefault();
             try { await api('/server/command', req('POST', { command })); setCommand(''); }
             catch (e) { setError((e as Error).message); }
-          }}><span>&gt;</span><input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Minecraft command" />
+          }}><span>&gt;</span><input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Minecraft command (without leading slash)" />
             <button className="primary"><Send size={15} />Send</button></form>
         </article>}
         {page === 'Log' && <LogsPage logs={logs} onRefresh={refreshLogs} />}
@@ -207,13 +243,13 @@ export default function App() {
 function pageDescription(page: Page, server: string) {
   const descriptions: Record<Page, string> = {
     Servers: 'Pick a world, scan for server folders, or spin up a fresh one.',
-    Overview: `A quick pulse check for ${server}.`,
-    Console: 'Live output from your Minecraft server.',
-    Log: 'A full timeline plus a file for every server run.',
-    Players: 'See the regulars, their stats, and server permissions.',
-    'File Manager': 'Drop in a JAR, upload a folder, or edit server files.',
-    Backups: 'Keep a safe copy of your server world and files.',
-    Settings: 'Tune how this server starts and uses memory.',
+    Overview: `Live pulse, MOTD, server-icon.png, and connection check for ${server}.`,
+    Console: 'Live output and command input for your Minecraft server.',
+    Log: 'Complete timeline plus downloadable session files for every run.',
+    Players: 'Stats, playtime, and operator/ban controls.',
+    'File Manager': 'Upload JARs or folders, extract ZIPs, and edit server files.',
+    Backups: 'Create and download full-server ZIP archives.',
+    Settings: 'Configure Java executable, JAR target, and heap allocation.',
   };
   return descriptions[page];
 }

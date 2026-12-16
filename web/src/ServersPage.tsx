@@ -10,6 +10,7 @@ export type ServerSummary = {
   running: boolean;
   ready: boolean;
   logo_data_url?: string;
+  has_minecraft_icon?: boolean;
   deletable: boolean;
 };
 
@@ -46,8 +47,8 @@ export default function ServersPage({ servers, refresh, onSelect }: Props) {
 
   async function uploadLogo(server: ServerSummary, file?: File) {
     if (!file) return;
-    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 200 * 1024) {
-      setError('Choose a PNG or JPEG logo under 200 KB.'); return;
+    if (!['image/png', 'image/jpeg', 'image/gif'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setError('Choose a PNG, JPEG, or GIF image under 2 MB.'); return;
     }
     setError('');
     try {
@@ -57,8 +58,8 @@ export default function ServersPage({ servers, refresh, onSelect }: Props) {
         reader.onerror = () => reject(new Error('Could not read image'));
         reader.readAsDataURL(file);
       });
-      await api('/servers/logo', req('POST', { id: server.id, data_url: dataUrl }));
-      setMessage(`Logo updated for ${server.name}.`); refresh();
+      await api('/server/icon', req('POST', { id: server.id, data_url: dataUrl, sync_panel_logo: true }));
+      setMessage(`Updated panel logo and 64×64 Minecraft server-icon.png for ${server.name}.`); refresh();
     } catch (e) { setError((e as Error).message); }
   }
 
@@ -80,29 +81,32 @@ export default function ServersPage({ servers, refresh, onSelect }: Props) {
       {servers.length === 0 && <div className="empty"><Server size={24} />No servers have been configured yet.</div>}
       <div className="server-grid">{servers.map((server) => <article className={`server-card ${server.active ? 'selected' : ''}`} key={server.id}>
         <div className="server-card-top"><span className="server-card-icon">{server.logo_data_url ? <img className="server-logo-image" src={server.logo_data_url} alt={`${server.name} logo`} /> : <Server size={19} />}</span>
-          {server.active && <span className="active-badge"><Check size={12} /> ACTIVE</span>}
+          <div className="server-badges-row">
+            {server.has_minecraft_icon && <span className="mc-icon-pill">64×64 MC ICON</span>}
+            {server.active && <span className="active-badge"><Check size={12} /> ACTIVE</span>}
+          </div>
         </div>
         <h3>{server.name}</h3>
         <p className="server-dir"><FolderOpen size={13} /> {server.directory}</p>
         <div className="server-meta"><span className={server.running ? 'online-dot' : 'offline-dot'} />{server.running ? 'Running' : 'Stopped'}<span className="meta-separator">·</span>{server.ready ? 'JAR ready' : 'Upload server JAR'}</div>
         <div className="server-card-actions">
           <button className={server.active ? 'open-server-button' : 'primary'} onClick={() => onSelect(server.id)} disabled={server.running && !server.active}>
-            {server.active ? 'Open control panel' : 'Switch to server'}
+            {server.active ? 'Open Overview & MOTD' : 'Switch to server'}
           </button>
-          <label className="server-logo-control" title="Choose a PNG or JPEG logo"><ImageUp size={14} /><span>Logo</span><input hidden type="file" accept="image/png,image/jpeg" onChange={(event) => { void uploadLogo(server, event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} /></label>
+          <label className="server-logo-control" title="Upload PNG/JPEG/GIF (updates panel logo & 64×64 server-icon.png)"><ImageUp size={14} /><span>Logo</span><input hidden type="file" accept="image/png,image/jpeg,image/gif" onChange={(event) => { void uploadLogo(server, event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} /></label>
           <button className="delete-server-button" title={server.active ? 'Switch to another server first' : !server.deletable ? 'Only folders inside the managed servers directory can be deleted' : 'Delete this server and its files'} disabled={server.active || server.running || !server.deletable} onClick={() => void deleteServer(server)}><Trash2 size={14} />Delete</button>
         </div>
       </article>)}</div>
       {message && <p className="success-note">{message}</p>}
       {error && <div className="errorbar">{error}</div>}
-      <div className="server-note"><Settings2 size={15} /><span>Auto-detect scans the panel’s servers folder for directories containing a server JAR. Deleting a server permanently deletes its folder; the active server must be switched first.</span></div>
+      <div className="server-note"><Settings2 size={15} /><span>Auto-detect scans direct child folders of the managed servers directory for a JAR. Uploading a logo automatically saves a 64×64 <code>server-icon.png</code> for Minecraft too.</span></div>
     </article>
 
     <article className="create-server-panel">
       <div className="create-icon"><Plus size={20} /></div>
-      <div><small>NEW WORLD</small><h2>Start a fresh server</h2><p>We’ll make a clean folder for it. Select it, then upload your server JAR and files to get started.</p></div>
+      <div><small>NEW WORLD</small><h2>Start a fresh server</h2><p>Create an isolated folder, select it, then upload your server JAR and files.</p></div>
       <form onSubmit={createServer} className="create-server-form">
-        <label className="field">Give this world a name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Cloudhaven SMP" maxLength={64} /></label>
+        <label className="field">Give this world a name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Emerald SMP" maxLength={64} /></label>
         <button className="primary create-world-button" disabled={busy || !name.trim()}><Plus size={15} />{busy ? 'Building folder…' : 'Create world folder'}</button>
       </form>
     </article>

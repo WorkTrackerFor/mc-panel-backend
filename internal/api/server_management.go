@@ -134,8 +134,9 @@ func (a *API) serverLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		ID      string `json:"id"`
-		DataURL string `json:"data_url"`
+		ID                string `json:"id"`
+		DataURL           string `json:"data_url"`
+		SyncMinecraftIcon *bool  `json:"sync_minecraft_icon"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 300*1024)).Decode(&input); err != nil || input.ID == "" {
 		fail(w, http.StatusBadRequest, "BAD_JSON", "A server ID and PNG/JPEG logo are required")
@@ -166,6 +167,15 @@ func (a *API) serverLogo(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "INVALID_LOGO", "Logo must be a valid image no larger than 1024 × 1024 pixels")
 		return
 	}
+	var png64 []byte
+	syncMC := input.SyncMinecraftIcon == nil || *input.SyncMinecraftIcon
+	if syncMC {
+		png64, err = resizeTo64x64PNG(imageBytes)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "INVALID_LOGO", "Could not resize logo for Minecraft server-icon.png")
+			return
+		}
+	}
 	a.mu.Lock()
 	index := -1
 	for i := range a.cfg.Servers {
@@ -193,6 +203,12 @@ func (a *API) serverLogo(w http.ResponseWriter, r *http.Request) {
 	running := a.cmd != nil && a.cmd.Process != nil && active
 	serversRoot := a.cfg.ServersRoot
 	a.mu.Unlock()
+	if syncMC && len(png64) > 0 {
+		if err := writeMinecraftIcon(profile.ServerDir, png64); err != nil {
+			fail(w, http.StatusInternalServerError, "ICON_SAVE_FAILED", err.Error())
+			return
+		}
+	}
 	ok(w, summarizeServer(profile, active, running, serversRoot))
 }
 

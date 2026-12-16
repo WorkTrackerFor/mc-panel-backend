@@ -21,14 +21,15 @@ type ServerProfile struct {
 }
 
 type serverSummary struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Directory   string `json:"directory"`
-	Active      bool   `json:"active"`
-	Running     bool   `json:"running"`
-	Ready       bool   `json:"ready"`
-	LogoDataURL string `json:"logo_data_url,omitempty"`
-	Deletable   bool   `json:"deletable"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Directory        string `json:"directory"`
+	Active           bool   `json:"active"`
+	Running          bool   `json:"running"`
+	Ready            bool   `json:"ready"`
+	LogoDataURL      string `json:"logo_data_url,omitempty"`
+	HasMinecraftIcon bool   `json:"has_minecraft_icon"`
+	Deletable        bool   `json:"deletable"`
 }
 
 func (a *API) ensureServerRegistry() error {
@@ -300,15 +301,21 @@ func summarizeServer(profile ServerProfile, active, running bool, serversRoot st
 	if info, err := os.Stat(filepath.Join(profile.ServerDir, profile.Jar)); err == nil && info.Mode().IsRegular() {
 		ready = true
 	}
+	_, iconValid, _, _, iconDataURL := readMinecraftIcon(profile.ServerDir)
+	logo := profile.LogoDataURL
+	if logo == "" && iconValid {
+		logo = iconDataURL
+	}
 	return serverSummary{
-		ID:          profile.ID,
-		Name:        profile.Name,
-		Directory:   filepath.Base(profile.ServerDir),
-		Active:      active,
-		Running:     running,
-		Ready:       ready,
-		LogoDataURL: profile.LogoDataURL,
-		Deletable:   isManagedServerDir(serversRoot, profile.ServerDir),
+		ID:               profile.ID,
+		Name:             profile.Name,
+		Directory:        filepath.Base(profile.ServerDir),
+		Active:           active,
+		Running:          running,
+		Ready:            ready,
+		LogoDataURL:      logo,
+		HasMinecraftIcon: iconValid,
+		Deletable:        isManagedServerDir(serversRoot, profile.ServerDir),
 	}
 }
 

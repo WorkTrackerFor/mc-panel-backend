@@ -77,6 +77,10 @@ type API struct {
 	tpsValues      [3]float64
 	tpsUpdatedAt   time.Time
 	lastTPSRequest time.Time
+	pingMu         sync.RWMutex
+	pingServerID   string
+	pingCache      slpPingResult
+	pingUpdatedAt  time.Time
 }
 
 func New(path string) (*API, error) {
@@ -138,6 +142,8 @@ func (a *API) Handler() http.Handler {
 	m.HandleFunc("/api/v1/server/logs", a.auth(a.serverLogs))
 	m.HandleFunc("/api/v1/server/log-sessions", a.auth(a.sessionLogs))
 	m.HandleFunc("/api/v1/server/log-sessions/download", a.auth(a.downloadSessionLog))
+	m.HandleFunc("/api/v1/server/listing", a.auth(a.serverListing))
+	m.HandleFunc("/api/v1/server/icon", a.auth(a.serverIcon))
 	m.HandleFunc("/api/v1/players", a.auth(a.players))
 	m.HandleFunc("/api/v1/servers", a.auth(a.servers))
 	m.HandleFunc("/api/v1/servers/select", a.auth(a.selectServer))
@@ -284,6 +290,19 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		data["tps_updated_at"] = a.tpsUpdatedAt.UTC().Format(time.RFC3339)
 	}
 	a.tpsMu.RUnlock()
+	if running {
+		a.pingMu.RLock()
+		if a.pingServerID == serverID && !a.pingUpdatedAt.IsZero() && a.pingCache.Attempted {
+			data["ping_ok"] = a.pingCache.OK
+			data["ping_latency_ms"] = a.pingCache.LatencyMS
+			if a.pingCache.OK {
+				data["players_online"] = a.pingCache.PlayersOnline
+				data["players_max"] = a.pingCache.PlayersMax
+				data["players"] = fmt.Sprintf("%d / %d", a.pingCache.PlayersOnline, a.pingCache.PlayersMax)
+			}
+		}
+		a.pingMu.RUnlock()
+	}
 	ok(w, data)
 }
 func (a *API) statsLoop() {
@@ -304,6 +323,8 @@ func (a *API) statsLoop() {
 			}
 		}
 		pid := 0
+		serverID := a.cfg.ActiveServerID
+		serverDir := a.cfg.ServerDir
 		var tpsInput io.WriteCloser
 		if a.cmd != nil && a.cmd.Process != nil {
 			pid = a.cmd.Process.Pid
@@ -316,11 +337,45 @@ func (a *API) statsLoop() {
 		if tpsInput != nil {
 			_, _ = io.WriteString(tpsInput, "tps\n")
 		}
+		if pid > 0 {
+			go a.refreshPingCache(serverID, serverDir)
+		} else {
+			a.clearPingCache()
+		}
 		snap, err := stats.Collect(pid)
 		if err == nil {
 			a.broadcast("stats.update", snap)
 		}
 	}
+}
+func (a *API) refreshPingCache(serverID, serverDir string) {
+	props, _, err := readServerProperties(serverDir)
+	if err != nil {
+		return
+	}
+	port := 25565
+	if v, ok := props["server-port"]; ok {
+		if parsed, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && parsed >= 1 && parsed <= 65535 {
+			port = parsed
+		}
+	}
+	host := "127.0.0.1"
+	if ip := strings.TrimSpace(props["server-ip"]); ip != "" && ip != "0.0.0.0" && ip != "::" && ip != "*" {
+		host = ip
+	}
+	res := probeMinecraftSLP(host, port)
+	a.pingMu.Lock()
+	a.pingServerID = serverID
+	a.pingCache = res
+	a.pingUpdatedAt = time.Now()
+	a.pingMu.Unlock()
+}
+func (a *API) clearPingCache() {
+	a.pingMu.Lock()
+	a.pingServerID = ""
+	a.pingCache = slpPingResult{}
+	a.pingUpdatedAt = time.Time{}
+	a.pingMu.Unlock()
 }
 func (a *API) start(w http.ResponseWriter, r *http.Request) {
 	pid, err := a.launch()
@@ -550,26 +605,7 @@ func (a *API) config(w http.ResponseWriter, r *http.Request) {
 	ok(w, c)
 }
 func (a *API) resolve(rel string) (string, error) {
-	base, e := filepath.Abs(a.cfg.ServerDir)
-	if e != nil {
-		return "", e
-	}
-	if filepath.IsAbs(rel) {
-		return "", errors.New("absolute paths forbidden")
-	}
-	p, e := filepath.Abs(filepath.Join(base, filepath.Clean(rel)))
-	if e != nil || p != base && !strings.HasPrefix(p, base+string(os.PathSeparator)) {
-		return "", errors.New("path escapes server directory")
-	}
-	cur := p
-	for cur != base {
-		fi, e := os.Lstat(cur)
-		if e == nil && fi.Mode()&os.ModeSymlink != 0 {
-			return "", errors.New("symlink access forbidden")
-		}
-		cur = filepath.Dir(cur)
-	}
-	return p, nil
+	return resolveInDir(a.cfg.ServerDir, rel)
 }
 func (a *API) files(w http.ResponseWriter, r *http.Request) {
 	p, e := a.resolve(r.URL.Query().Get("path"))
